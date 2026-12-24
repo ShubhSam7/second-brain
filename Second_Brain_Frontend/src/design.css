@@ -2011,7 +2011,8 @@ button:disabled {
   margin-bottom: 10px;
   font-size: 8px;
 }
-.app-nav-group button {
+.app-nav-group button,
+.app-nav-group a {
   display: flex;
   align-items: center;
   width: 100%;
@@ -2025,7 +2026,8 @@ button:disabled {
   border-radius: 5px;
   text-align: left;
 }
-.app-nav-group button:hover {
+.app-nav-group button:hover,
+.app-nav-group a:hover {
   background: #e9eddf;
 }
 .app-nav-group button.active {
@@ -3100,7 +3102,8 @@ button:disabled {
   }
 }
 /* Full-size workspace typography stays readable beyond the miniature preview. */
-.app-nav-group button {
+.app-nav-group button,
+.app-nav-group a {
   font-size: 12px;
 }
 .app-topbar > div,
@@ -3397,5 +3400,111 @@ button:disabled {
   }
   .public-badge {
     align-self: start;
+  }
+}
+
+/* Extension download page */
+.ext-page {
+  padding-block: 64px 88px;
+}
+.ext-page section {
+  margin-top: 72px;
+}
+.ext-page h1 {
+  font: 500 clamp(36px, 6vw, 62px) / 1.08 var(--serif);
+  margin: 18px 0;
+}
+.ext-page h2 {
+  font: 500 30px/1.2 var(--serif);
+  margin: 0 0 24px;
+}
+.ext-page h3 {
+  font-size: 16px;
+  margin: 0 0 6px;
+}
+.ext-page p,
+.ext-notes li {
+  color: var(--muted);
+  line-height: 1.65;
+  margin: 0;
+}
+.ext-hero p {
+  max-width: 520px;
+  margin-bottom: 28px;
+}
+.ext-hero .action-primary {
+  display: inline-flex;
+  text-decoration: none;
+}
+.ext-steps {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  counter-reset: step;
+  max-width: 760px;
+}
+.ext-steps li {
+  counter-increment: step;
+  position: relative;
+  padding: 22px 0 22px 56px;
+  border-top: 1px solid var(--line);
+}
+.ext-steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 25px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--orange);
+  color: var(--orange);
+  font-size: 14px;
+}
+.ext-codes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.ext-codes code {
+  font-size: 13px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  user-select: all;
+}
+.ext-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 16px;
+}
+.ext-ways > div {
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.ext-notes ul {
+  padding-left: 20px;
+  margin: 0;
+  max-width: 760px;
+}
+.app-nav-group a {
+  text-decoration: none;
+}
+@media (max-width: 800px) {
+  .mobile-nav-toggle {
+    display: inline-flex;
+  }
+}
+@media (max-width: 580px) {
+  .ext-page {
+    padding-block: 40px 56px;
+  }
+  .ext-page section {
+    margin-top: 52px;
   }
 }

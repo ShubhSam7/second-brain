@@ -12,9 +12,10 @@ export default function Navbar() {
       <nav className="site-nav" aria-label="Main navigation">
         <Brand />
         <div className="desktop-nav">
-          <a href="#features">Why Second Brain</a>
-          <a href="#how-it-works">How it works</a>
-          <a href="#questions">FAQs</a>
+          <a href="/#features">Why Second Brain</a>
+          <a href="/#how-it-works">How it works</a>
+          <a href="/#questions">FAQs</a>
+          <Link to="/extension">Extension</Link>
         </div>
         <div className="nav-actions">
           {!authenticated && (
@@ -41,15 +42,16 @@ export default function Navbar() {
       </nav>
       {open && (
         <div className="mobile-nav">
-          <a href="#features" onClick={() => setOpen(false)}>
+          <a href="/#features" onClick={() => setOpen(false)}>
             Why Second Brain
           </a>
-          <a href="#how-it-works" onClick={() => setOpen(false)}>
+          <a href="/#how-it-works" onClick={() => setOpen(false)}>
             How it works
           </a>
-          <a href="#questions" onClick={() => setOpen(false)}>
+          <a href="/#questions" onClick={() => setOpen(false)}>
             FAQs
           </a>
+          <Link to="/extension">Extension</Link>
           <Link to="/signin">Log in</Link>
         </div>
       )}

@@ -10,8 +10,9 @@ export default function Footer() {
         <p>A little space for your big ideas.</p>
       </div>
       <div className="footer-links">
-        <a href="#features">The good stuff</a>
-        <a href="#questions">Questions?</a>
+        <a href="/#features">The good stuff</a>
+        <a href="/#questions">Questions?</a>
+        <Link to="/extension">Get the extension</Link>
         <Link to="/signup">
           Make yourself at home <ArrowUpRight size={14} />
         </Link>

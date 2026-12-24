@@ -8,6 +8,7 @@ import {
   Link2,
   LogOut,
   Music,
+  Puzzle,
   Sparkles,
   Twitter,
   X,
@@ -117,6 +118,13 @@ export default function SideBar({
             ))}
           </div>
         ))}
+        <div className="app-nav-group">
+          <span className="sidebar-label">SAVE FASTER</span>
+          <a href="/extension" target="_blank" rel="noopener">
+            <Puzzle size={17} strokeWidth={1.6} />
+            Get the extension
+          </a>
+        </div>
         {tags.length > 0 && (
           <div className="app-nav-group">
             <span className="sidebar-label">YOUR TAGS</span>
