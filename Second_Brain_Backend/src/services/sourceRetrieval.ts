@@ -123,6 +123,52 @@ export function createPublicSourceReader(request: Request = fetch) {
         },
       };
     }
+    if (host === "reddit.com" || host === "old.reddit.com") {
+      const match = url.pathname.match(
+        /^\/(?:r|user)\/[\w-]+\/comments\/[a-z0-9]+/i,
+      );
+      if (!match) return null;
+      const endpoint = new URL("https://www.reddit.com/oembed");
+      endpoint.searchParams.set("url", `https://www.reddit.com${match[0]}/`);
+      const data = JSON.parse(await read(endpoint)) as Record<string, unknown>;
+      const title = text(data.title),
+        author = text(data.author_name);
+      if (!title) return null;
+      const community = match[0].split("/")[2];
+      return {
+        contentScope: "metadata",
+        metadata: {
+          title,
+          description: `${title}. Posted${author ? ` by u/${author}` : ""} in ${match[0].startsWith("/user") ? "u" : "r"}/${community}. Only the title was available, not the post text.`,
+          statusCode: 200,
+        },
+      };
+    }
+    if (["tiktok.com", "vm.tiktok.com", "vt.tiktok.com"].includes(host)) {
+      const path = url.pathname.match(
+        host === "tiktok.com"
+          ? /^\/(?:@[\w.-]+\/(?:video|photo)\/\d+|t\/\w+)/
+          : /^\/\w+/,
+      )?.[0];
+      if (!path) return null;
+      const origin = host === "tiktok.com" ? "www.tiktok.com" : host;
+      const endpoint = new URL("https://www.tiktok.com/oembed");
+      endpoint.searchParams.set("url", `https://${origin}${path}`);
+      const data = JSON.parse(await read(endpoint)) as Record<string, unknown>;
+      const caption = text(data.title),
+        author = text(data.author_name);
+      if (!caption && !author) return null;
+      return {
+        markdown: caption,
+        contentScope: "post",
+        metadata: {
+          title: author ? `TikTok by ${author}` : "Saved TikTok",
+          description: caption,
+          ogImage: text(data.thumbnail_url),
+          statusCode: 200,
+        },
+      };
+    }
     return null;
   };
 }

@@ -2,6 +2,7 @@ import {
   FileText,
   Github,
   Instagram,
+  Hash,
   LayoutGrid,
   Linkedin,
   Link2,
@@ -12,17 +13,21 @@ import {
   X,
   Youtube,
 } from "lucide-react";
-import type { CategoryType, ContentType } from "../lib/types";
+import type { CategoryType, ContentType, TagCount } from "../lib/types";
 import { getCurrentUser, signout } from "../lib/api";
 import Brand from "./Brand";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 interface SideBarProps {
   activeFilter?: ContentType | CategoryType | "all";
   onFilterChange: (filter: ContentType | CategoryType | "all") => void;
+  tags?: TagCount[];
+  activeTag?: string | null;
+  onTagChange: (tag: string) => void;
   isOpen?: boolean;
   onClose?: () => void;
 }
+const TAGS_SHOWN = 6;
 const groups = [
   {
     label: "YOUR LIBRARY",
@@ -50,9 +55,14 @@ const groups = [
 export default function SideBar({
   activeFilter = "all",
   onFilterChange,
+  tags = [],
+  activeTag,
+  onTagChange,
   isOpen,
   onClose,
 }: SideBarProps) {
+  const [allTags, setAllTags] = useState(false);
+  const shownTags = allTags ? tags : tags.slice(0, TAGS_SHOWN);
   const username = getCurrentUser() || "Your space";
   useEffect(() => {
     if (!isOpen) return;
@@ -107,6 +117,34 @@ export default function SideBar({
             ))}
           </div>
         ))}
+        {tags.length > 0 && (
+          <div className="app-nav-group">
+            <span className="sidebar-label">YOUR TAGS</span>
+            {shownTags.map(({ tag, count }) => (
+              <button
+                key={tag}
+                className={activeTag === tag ? "active" : ""}
+                aria-current={activeTag === tag ? "page" : undefined}
+                onClick={() => {
+                  onTagChange(tag);
+                  onClose?.();
+                }}
+              >
+                <Hash size={15} strokeWidth={1.6} />
+                <span className="sidebar-tag">{tag}</span>
+                <span className="sidebar-tag-count">{count}</span>
+              </button>
+            ))}
+            {tags.length > TAGS_SHOWN && (
+              <button
+                aria-expanded={allTags}
+                onClick={() => setAllTags(!allTags)}
+              >
+                {allTags ? "Show fewer tags" : `Show all ${tags.length} tags`}
+              </button>
+            )}
+          </div>
+        )}
       </nav>
       <div className="app-sidebar-bottom">
         <div className="app-sidebar-tip">

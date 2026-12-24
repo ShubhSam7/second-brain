@@ -1,6 +1,5 @@
-import { isAxiosError } from 'axios';
 import { useState } from 'react';
-import { signup, signin, signout, isAuthenticated, getCurrentUser } from '../lib/api';
+import { signup, signin, signout, isAuthenticated, getCurrentUser, errorMessage as readError } from '../lib/api';
 import type { SignupData, SigninData } from '../lib/types';
 
 export const useAuth = () => {
@@ -15,7 +14,7 @@ export const useAuth = () => {
       setLoading(false);
       return response;
     } catch (err: unknown) {
-      const errorMessage = (isAxiosError<{ message?: string }>(err) ? err.response?.data?.message : undefined) || 'Signup failed';
+      const errorMessage = readError(err, 'Signup failed');
       setError(errorMessage);
       setLoading(false);
       throw new Error(errorMessage);
@@ -30,7 +29,7 @@ export const useAuth = () => {
       setLoading(false);
       return response;
     } catch (err: unknown) {
-      const errorMessage = (isAxiosError<{ message?: string }>(err) ? err.response?.data?.message : undefined) || 'Signin failed';
+      const errorMessage = readError(err, 'Signin failed');
       setError(errorMessage);
       setLoading(false);
       throw new Error(errorMessage);

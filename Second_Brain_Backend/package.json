@@ -12,8 +12,8 @@
     "db:search": "npm run build && node dist/scripts/applySearchSchema.js",
     "search:reindex": "npm run build && node dist/scripts/reindexContent.js",
     "test:links": "npm run build && node scripts/evaluateLinks.mjs",
-    "test:api": "npm run build && node scripts/searchPreview.mjs",
-    "preview:search": "npm run build && node scripts/searchPreview.mjs --serve"
+    "test:api": "npm run build && node --test tests/api.test.mjs",
+    "preview:search": "npm run build && node scripts/searchPreview.mjs"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
@@ -21,6 +21,7 @@
     "@prisma/adapter-pg": "^7.2.0",
     "@prisma/client": "^7.2.0",
     "@supabase/supabase-js": "^2.89.0",
+    "@vercel/functions": "^3.13.0",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",

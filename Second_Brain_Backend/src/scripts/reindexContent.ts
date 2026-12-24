@@ -57,7 +57,7 @@ try {
     for (const item of rows) {
       try {
         const extracted =
-          refresh && item.contentSource !== "provided"
+          refresh && item.contentSource === "link"
             ? await scrapeAndSummarize(item.link)
             : undefined;
         // Never replace a saved summary with a blocked page or failed extraction.

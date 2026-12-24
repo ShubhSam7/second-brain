@@ -16,22 +16,30 @@ export interface SearchRow {
   thumbnail: string | null;
   createdAt: Date;
   updatedAt: Date;
+  tags: string[];
+  processingStatus: string;
+  processingStartedAt: Date | null;
   similarity?: number;
   exactMatch?: boolean;
 }
 export type QueryDatabase = <T>(query: Prisma.Sql) => Promise<T[]>;
 export const SEARCH_CANDIDATES = 60;
 
+const RESULT_COLUMNS = Prisma.raw(
+  'id, title, link, description, type, category, domain, thumbnail, "createdAt", "updatedAt", tags, "processingStatus", "processingStartedAt"',
+);
+
 export function lexicalSearchQuery(userId: string, query: string): Prisma.Sql {
   // Escape LIKE wildcards: a user searching for "%" must not match their whole library.
   const pattern = `%${query.toLowerCase().replace(/[\\%_]/g, "\\$&")}%`;
   return Prisma.sql`
     WITH terms AS (SELECT websearch_to_tsquery('english', ${query}) AS query)
-    SELECT id, title, link, description, type, category, domain, thumbnail, "createdAt", "updatedAt",
+    SELECT ${RESULT_COLUMNS},
       (LOWER(title) LIKE ${pattern} OR LOWER(link) LIKE ${pattern}) AS "exactMatch"
     FROM "Content", terms
     WHERE "userId" = ${userId} AND (
       "searchDocument" @@ terms.query OR "searchText" LIKE ${pattern}
+      OR tags @> ARRAY[${query.toLowerCase().replace(/^#/, "")}]::text[]
     )
     ORDER BY "exactMatch" DESC, ts_rank_cd("searchDocument", terms.query, 32) DESC, "createdAt" DESC, id
     LIMIT ${SEARCH_CANDIDATES}`;
@@ -43,7 +51,7 @@ export function semanticSearchQuery(
 ): Prisma.Sql {
   const serialized = `[${normalizeEmbedding(vector).join(",")}]`;
   return Prisma.sql`
-    SELECT id, title, link, description, type, category, domain, thumbnail, "createdAt", "updatedAt",
+    SELECT ${RESULT_COLUMNS},
       1 - (embedding <=> ${serialized}::vector) AS similarity
     FROM "Content"
     WHERE "userId" = ${userId} AND "embeddingModel" = ${EMBEDDING_VERSION} AND embedding IS NOT NULL

@@ -28,7 +28,7 @@ export function createContentPipeline(dependencies: PipelineDependencies) {
     // Public README and post APIs omit the surrounding website interface.
     if (
       !document &&
-      /^https?:\/\/(?:(?:www|m|mobile)\.)?(?:github\.com|x\.com|twitter\.com)\//i.test(
+      /^https?:\/\/(?:(?:www|m|mobile)\.)?(?:github\.com|x\.com|twitter\.com|(?:vm\.|vt\.)?tiktok\.com)\//i.test(
         url,
       )
     ) {
@@ -64,7 +64,8 @@ export function createContentPipeline(dependencies: PipelineDependencies) {
     const prefix =
       document.contentScope === "provided"
         ? "From the text you added: "
-        : extracted.contentCoverage === "partial"
+        : extracted.contentCoverage === "partial" &&
+            document.contentScope !== "page"
           ? "From the available preview: "
           : "";
     const fallback =
@@ -115,12 +116,16 @@ export function createContentPipeline(dependencies: PipelineDependencies) {
       };
     }
   }
-  return (url: string, sourceText?: string) => {
+  return (
+    url: string,
+    sourceText?: string,
+    contentScope: "provided" | "page" = "provided",
+  ) => {
     // User-supplied text must never be shared with another save of the same URL.
     if (sourceText?.trim())
       return processUrl(url, {
         markdown: sourceText.trim(),
-        contentScope: "provided",
+        contentScope,
         metadata: {
           title: sourceText
             .trim()

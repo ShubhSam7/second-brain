@@ -176,3 +176,67 @@ test("oversized model output is bounded without throwing away a successful extra
   assert.equal(result.summarySource, "ai");
   assert.ok(result.summary.length <= 1600);
 });
+
+test("Reddit previews give the title and community, and say the post text is missing", async () => {
+  let endpoint;
+  const read = createPublicSourceReader(async (url) => {
+    endpoint = url;
+    return Response.json({
+      title: "What is worth learning this year?",
+      author_name: "sample",
+    });
+  });
+  const url =
+    "https://old.reddit.com/r/learning/comments/abc123/what_is/?share_id=1";
+  const result = await read(url);
+  assert.equal(
+    endpoint.origin + endpoint.pathname,
+    "https://www.reddit.com/oembed",
+  );
+  assert.equal(
+    endpoint.searchParams.get("url"),
+    "https://www.reddit.com/r/learning/comments/abc123/",
+  );
+  const extracted = extractDocument(url, result);
+  assert.equal(extracted.contentCoverage, "metadata");
+  assert.match(extracted.metadataDescription, /u\/sample in r\/learning/);
+  assert.match(extracted.metadataDescription, /not the post text/);
+  assert.equal(await read("https://www.reddit.com/r/learning/"), null);
+});
+
+test("TikTok captions are read as a partial preview, from TikTok only", async () => {
+  const asked = [];
+  const read = createPublicSourceReader(async (url) => {
+    asked.push(url.searchParams.get("url"));
+    return Response.json({
+      title: "Three ways to fold a fitted sheet #home",
+      author_name: "Sample",
+      thumbnail_url: "https://images.example/a.jpg",
+    });
+  });
+  const url = "https://www.tiktok.com/@sample.user/video/123?_t=1";
+  const extracted = extractDocument(url, await read(url));
+  assert.equal(extracted.title, "TikTok by Sample");
+  assert.equal(extracted.contentCoverage, "partial");
+  assert.equal(extracted.thumbnail, "https://images.example/a.jpg");
+  await read("https://vm.tiktok.com/ZMabc/");
+  assert.deepEqual(asked, [
+    "https://www.tiktok.com/@sample.user/video/123",
+    "https://vm.tiktok.com/ZMabc",
+  ]);
+  for (const other of [
+    "https://www.tiktok.com/@sample",
+    "https://tiktok.com.evil.example/@a/video/1",
+  ])
+    assert.equal(await read(other), null);
+  assert.equal(asked.length, 2);
+});
+
+test("a network block page is not saved as post text", () => {
+  const result = extractDocument("https://www.reddit.com/r/a/comments/1/b/", {
+    markdown:
+      "You've been blocked by network security. To continue, log in to your Reddit account or use your developer token. If you think you've been blocked by mistake, file a ticket below.",
+    metadata: { title: "Reddit" },
+  });
+  assert.equal(result.extractionStatus, "unavailable");
+});

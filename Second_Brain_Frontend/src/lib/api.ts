@@ -1,14 +1,14 @@
-import axios from "axios";
+import axios, { isAxiosError } from "axios";
 import type {
   SignupData,
   SigninData,
   CreateContentData,
+  UpdateContentData,
   Content,
   ContentSaveResponse,
   ContentResponse,
-  CategoriesResponse,
-  CategoryType,
-  ContentType,
+  ContentFilters,
+  TagCount,
 } from "./types";
 
 const API_BASE_URL =
@@ -38,17 +38,24 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401 || error.response?.status === 403) {
-      // Token expired or invalid
-      localStorage.removeItem("token");
-      localStorage.removeItem("username");
-      window.location.href = "/signin";
-    }
+    // A wrong password is also a 401; the sign-in form shows that one itself.
+    const signingIn = ["/signin", "/signup"].includes(error.config?.url);
+    if (!signingIn && [401, 403].includes(error.response?.status)) signout();
     return Promise.reject(error);
   },
 );
 
+/** The server's explanation when there is one, otherwise the given message. */
+export const errorMessage = (error: unknown, fallback: string): string =>
+  (isAxiosError<{ message?: string }>(error) &&
+    error.response?.data?.message) ||
+  fallback;
+
 // ============= AUTHENTICATION =============
+
+/** Tell the browser extension that the signed-in account changed. */
+const announceAccount = () =>
+  window.dispatchEvent(new Event("second-brain:account"));
 
 export const signup = async (data: SignupData) => {
   const response = await api.post("/signup", data);
@@ -60,6 +67,7 @@ export const signin = async (data: SigninData) => {
   if (response.data.success && response.data.token) {
     localStorage.setItem("token", response.data.token);
     localStorage.setItem("username", response.data.username);
+    announceAccount();
   }
   return response.data;
 };
@@ -67,6 +75,7 @@ export const signin = async (data: SigninData) => {
 export const signout = () => {
   localStorage.removeItem("token");
   localStorage.removeItem("username");
+  announceAccount();
   window.location.href = "/signin";
 };
 
@@ -87,37 +96,42 @@ export const createContent = async (
   return response.data;
 };
 
-export const updateContentText = async (
+export const updateContent = async (
   id: string,
-  sourceText: string,
-  title?: string,
+  data: UpdateContentData,
 ): Promise<ContentSaveResponse> => {
-  const response = await api.patch(`/content/${encodeURIComponent(id)}`, {
-    sourceText,
-    title,
-  });
+  const response = await api.patch(`/content/${encodeURIComponent(id)}`, data);
   return response.data;
 };
 
-export const getContent = async (filters?: {
-  type?: ContentType;
-  category?: CategoryType;
-  limit?: number;
-  offset?: number;
-}): Promise<ContentResponse> => {
+export const retryContent = async (
+  id: string,
+): Promise<ContentSaveResponse> => {
+  const response = await api.post(`/content/${encodeURIComponent(id)}/retry`);
+  return response.data;
+};
+
+export const getContent = async (
+  filters?: ContentFilters & { limit?: number; offset?: number },
+): Promise<ContentResponse> => {
   const response = await api.get("/content", { params: filters });
   return response.data;
+};
+
+export const getContentByIds = async (ids: string[]): Promise<Content[]> => {
+  const response = await api.get("/content", { params: { ids: ids.join() } });
+  return response.data.content;
+};
+
+export const getTags = async (): Promise<TagCount[]> => {
+  const response = await api.get("/content/tags");
+  return response.data.tags;
 };
 
 export const deleteContent = async (
   contentId: string,
 ): Promise<{ success: boolean; message: string }> => {
   const response = await api.delete("/content", { data: { contentId } });
-  return response.data;
-};
-
-export const getCategories = async (): Promise<CategoriesResponse> => {
-  const response = await api.get("/content/categories");
   return response.data;
 };
 
@@ -147,6 +161,12 @@ export const searchContent = async (
 };
 
 // ============= SHARING =============
+
+/** The code of the public link, or null while the library is private. */
+export const getShareHash = async (): Promise<string | null> => {
+  const response = await api.get("/brain/share");
+  return response.data.hash;
+};
 
 export const createShareLink = async (): Promise<{
   success: boolean;

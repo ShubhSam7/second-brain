@@ -10,12 +10,15 @@ import {
   Link2,
   LoaderCircle,
   Music,
+  Pencil,
+  RefreshCw,
   Trash2,
   Twitter,
   X,
   Youtube,
 } from "lucide-react";
-import type { ContentType } from "../lib/types";
+import { errorMessage } from "../lib/api";
+import type { ContentType, ProcessingStatus } from "../lib/types";
 import Dialog from "./Dialog";
 
 interface CardProps {
@@ -25,9 +28,19 @@ interface CardProps {
   type: ContentType;
   description?: string;
   thumbnail?: string;
+  tags?: string[];
+  processingStatus?: ProcessingStatus;
   onDelete?: (id: string) => void | Promise<void>;
   onEdit?: (id: string) => void;
+  onRetry?: (id: string) => Promise<void>;
+  onTag?: (tag: string) => void;
 }
+const statusText: Partial<Record<ProcessingStatus, string>> = {
+  processing: "Processing. The summary will appear here.",
+  needs_text: "This page couldn’t be read.",
+  failed: "The summary wasn’t finished.",
+  unindexed: "Found by keywords only for now.",
+};
 const icons = {
   twitter: Twitter,
   youtube: Youtube,
@@ -47,13 +60,19 @@ export default function Card({
   type,
   description,
   thumbnail,
+  tags,
+  processingStatus,
   onDelete,
   onEdit,
+  onRetry,
+  onTag,
 }: CardProps) {
   const [expanded, setExpanded] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState("");
   const [imageFailed, setImageFailed] = useState(false);
   const titleId = useId();
   const Icon = icons[type as keyof typeof icons] || Link2;
@@ -90,6 +109,19 @@ export default function Card({
       setDeleting(false);
     }
   };
+  const retry = async () => {
+    setRetrying(true);
+    setRetryError("");
+    try {
+      await onRetry?.(id);
+    } catch (err: unknown) {
+      setRetryError(errorMessage(err, "That didn’t work. Please try again."));
+    } finally {
+      setRetrying(false);
+    }
+  };
+  const status = onEdit && processingStatus && statusText[processingStatus];
+  const processing = processingStatus === "processing";
   return (
     <article className={`saved-card saved-${type}`}>
       <a
@@ -133,10 +165,54 @@ export default function Card({
           </a>
         </h3>
         <p>{description || "A little discovery, saved for later."}</p>
+        {status && (
+          <div className="card-status" data-status={processingStatus}>
+            <span role="status">
+              {processing && (
+                <LoaderCircle size={13} className="animate-spin" />
+              )}
+              {retryError || status}
+            </span>
+            {processingStatus === "needs_text" && (
+              <button onClick={() => onEdit(id)}>Add text</button>
+            )}
+            {!processing && onRetry && (
+              <button onClick={retry} disabled={retrying}>
+                <RefreshCw
+                  size={11}
+                  className={retrying ? "animate-spin" : ""}
+                />
+                Try again
+              </button>
+            )}
+          </div>
+        )}
+        {onTag && Boolean(tags?.length) && (
+          <div className="card-tags">
+            {tags?.map((tag) => (
+              <button
+                key={tag}
+                onClick={() => onTag(tag)}
+                aria-label={`Show everything tagged ${tag}`}
+              >
+                #{tag}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="saved-card-footer">
           <button className="read-summary" onClick={() => setExpanded(true)}>
             Read summary <ArrowUpRight size={12} />
           </button>
+          {onEdit && (
+            <button
+              className="edit-content"
+              aria-label={`Edit ${title}`}
+              onClick={() => onEdit(id)}
+            >
+              <Pencil size={13} />
+            </button>
+          )}
           {onDelete && (
             <button
               className="delete-content"
@@ -187,7 +263,7 @@ export default function Card({
                   onEdit(id);
                 }}
               >
-                Add post text
+                Edit
               </button>
             )}
             <button

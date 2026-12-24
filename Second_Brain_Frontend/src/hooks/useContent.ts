@@ -1,119 +1,122 @@
-import { isAxiosError } from 'axios';
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  getContent,
-  createContent,
   deleteContent,
-  getCategories,
+  errorMessage,
+  getContent,
+  getContentByIds,
 } from "../lib/api";
-import type {
-  Content,
-  CreateContentData,
-  CategoryType,
-  ContentType,
-} from "../lib/types";
+import type { Content, ContentFilters } from "../lib/types";
 
-export const useContent = (filters?: {
-  type?: ContentType;
-  category?: CategoryType;
-}) => {
+const PAGE_SIZE = 60;
+const POLL_MS = 3000;
+
+export const useContent = (filters: ContentFilters) => {
+  const { type, category, tag, from, sort } = filters;
   const [content, setContent] = useState<Content[]>([]);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pagination, setPagination] = useState({
-    total: 0,
-    limit: 100,
-    offset: 0,
-    hasMore: false,
-  });
+  // Answers for an earlier filter are ignored.
+  const request = useRef(0);
 
-  const fetchContent = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await getContent(filters);
-      setContent(response.content);
-      setPagination(response.pagination);
-      setLoading(false);
-    } catch (err: unknown) {
-      const errorMessage =
-        (isAxiosError<{ message?: string }>(err) ? err.response?.data?.message : undefined) || "Failed to fetch content";
-      setError(errorMessage);
-      setLoading(false);
-    }
-  };
-
-  const addContent = async (data: CreateContentData) => {
-    try {
-      const response = await createContent(data);
-      // Refresh content list
-      await fetchContent();
-      return response;
-    } catch (err: unknown) {
-      const errorMessage =
-        (isAxiosError<{ message?: string }>(err) ? err.response?.data?.message : undefined) || "Failed to add content";
-      throw new Error(errorMessage);
-    }
-  };
-
-  const removeContent = async (contentId: string) => {
-    try {
-      await deleteContent(contentId);
-      // Remove from local state
-      setContent(content.filter((item) => item.id !== contentId));
-    } catch (err: unknown) {
-      const errorMessage =
-        (isAxiosError<{ message?: string }>(err) ? err.response?.data?.message : undefined) || "Failed to delete content";
-      throw new Error(errorMessage);
-    }
-  };
+  const load = useCallback(
+    async (offset: number) => {
+      const current = ++request.current;
+      const setBusy = offset ? setLoadingMore : setLoading;
+      if (!offset) setLoadingMore(false);
+      setBusy(true);
+      setError(null);
+      try {
+        const page = await getContent({
+          type,
+          category,
+          tag,
+          from,
+          sort,
+          offset,
+          limit: PAGE_SIZE,
+        });
+        if (current !== request.current) return;
+        setContent((previous) => {
+          if (!offset) return page.content;
+          // Items saved since the last page shift the list by a few places.
+          const known = new Set(previous.map((item) => item.id));
+          return [
+            ...previous,
+            ...page.content.filter((item) => !known.has(item.id)),
+          ];
+        });
+        setTotal(page.pagination.total);
+        setHasMore(page.pagination.hasMore);
+      } catch (err: unknown) {
+        if (current !== request.current) return;
+        setError(errorMessage(err, "The server could not be reached"));
+      }
+      setBusy(false);
+    },
+    [type, category, tag, from, sort],
+  );
 
   useEffect(() => {
-    fetchContent();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters?.type, filters?.category]);
+    void load(0);
+  }, [load]);
 
-  return {
-    content,
-    loading,
-    error,
-    pagination,
-    fetchContent,
-    addContent,
-    removeContent,
-  };
-};
+  const updateItem = useCallback((item: Content) => {
+    setContent((previous) =>
+      previous.map((old) => (old.id === item.id ? { ...old, ...item } : old)),
+    );
+  }, []);
 
-export const useCategories = () => {
-  const [categories, setCategories] = useState<
-    { category: CategoryType; count: number }[]
-  >([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchCategories = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await getCategories();
-      setCategories(response.categories);
-      setLoading(false);
-    } catch (err: unknown) {
-      const errorMessage =
-        (isAxiosError<{ message?: string }>(err) ? err.response?.data?.message : undefined) || "Failed to fetch categories";
-      setError(errorMessage);
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchCategories();
+  const removeItem = useCallback(async (id: string) => {
+    await deleteContent(id);
+    setContent((previous) => previous.filter((item) => item.id !== id));
+    setTotal((previous) => Math.max(0, previous - 1));
   }, []);
 
   return {
-    categories,
+    content,
+    total,
+    hasMore,
     loading,
+    loadingMore,
     error,
-    fetchCategories,
+    reload: () => load(0),
+    loadMore: () => load(content.length),
+    updateItem,
+    removeItem,
   };
+};
+
+/** Check items that are still being read until each one is finished. */
+export const useProcessingUpdates = (
+  items: Content[],
+  onUpdate: (item: Content) => void,
+) => {
+  const waiting = items
+    .filter((item) => item.processingStatus === "processing")
+    .slice(0, 100)
+    .map((item) => item.id)
+    .join();
+  useEffect(() => {
+    if (!waiting) return;
+    let active = true;
+    const timer = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const updated = await getContentByIds(waiting.split(","));
+        if (active)
+          updated
+            .filter((item) => item.processingStatus !== "processing")
+            .forEach(onUpdate);
+      } catch {
+        /* The next check tries again. */
+      }
+    }, POLL_MS);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [waiting, onUpdate]);
 };

@@ -15,6 +15,18 @@ Run `db:search` before starting or deploying the updated backend. It uses `DIREC
 
 This repository has no initial Prisma migration baseline, so this targeted schema command works with the existing database without assuming an empty database or resetting its schema. The Prisma schema records the same columns and indexes.
 
+The same file also adds the columns for tags and background processing, and the `RateLimit` table. The updated API needs them, so apply it first, then deploy the API, then the web app and the extension.
+
+## Saving
+
+`POST /content` stores the link and answers at once. Reading the page, the summary and the embedding run after the answer (`waitUntil` on Vercel) and must end within the function's maximum duration. `processingStatus` shows the progress; `POST /content/:id/retry` starts it again after a failure.
+
+A link that differs only in tracking parameters, or in the form of the same post or video address, returns the existing bookmark with `alreadySaved: true`. Duplicates saved earlier are kept.
+
+The browser extension sends text from the open page with `contentSource: "page"`. It is treated as the post itself, so its summary does not begin with “From the text you added”.
+
+Sign-in, sign-up and saving are limited per person or address; the API answers 429 with a message.
+
 ## Existing bookmarks
 
 The new model is `gemini-embedding-2` with 768 dimensions and retrieval-specific input formatting. Previous embedding spaces are incompatible, so old vectors are excluded from semantic comparisons. Existing titles, summaries, and URLs remain available to keyword search immediately after the schema update.
@@ -80,7 +92,7 @@ npm run test:links -- --live --report /tmp/second-brain-link-report.json
 
 The first command lists cases without calling providers. `--live` performs extraction, summaries, embeddings, and retrieval against an isolated in-memory PostgreSQL database. It reports full/partial/metadata/unavailable coverage separately, records provider degradation, and checks whether each available link appears in its query's first three results. It never inserts test bookmarks into your configured database. Live runs use provider quota and can vary with public-page availability.
 
-Public GitHub repository roots use the README API, and X posts use the official public oEmbed API before falling back to Firecrawl. A YouTube oEmbed fallback contains only a title/channel preview and is never treated as a transcript. The direct readers use fixed API origins, reject redirects, bound response size, and do not send application credentials or cookies to those endpoints.
+Reddit and TikTok links use their official oEmbed previews: Reddit gives only the title, TikTok the caption. Public GitHub repository roots use the README API, and X posts use the official public oEmbed API before falling back to Firecrawl. A YouTube oEmbed fallback contains only a title/channel preview and is never treated as a transcript. The direct readers use fixed API origins, reject redirects, bound response size, and do not send application credentials or cookies to those endpoints.
 
 Short genuine posts count as source text. Empty social templates and login screens do not. Paywalled articles keep only the visible preview and explicitly label its summary as partial. Newsletter discussion sections and recipe recommendation sections are excluded from the article. Reindexing never replaces a saved summary with a partial preview. Instagram, LinkedIn, Reddit, and other restricted pages still depend on what the public extractor can retrieve; unavailable posts are reported rather than fabricated.
 

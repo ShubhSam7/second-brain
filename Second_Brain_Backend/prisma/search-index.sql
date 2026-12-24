@@ -20,3 +20,18 @@ CREATE INDEX IF NOT EXISTS "Content_searchText_idx" ON "Content" USING GIN ("sea
 
 CREATE INDEX IF NOT EXISTS "Content_searchDocument_idx" ON "Content" USING GIN ("searchDocument");
 CREATE INDEX IF NOT EXISTS "Content_userId_embeddingModel_idx" ON "Content" ("userId", "embeddingModel");
+
+-- Tags, save-first processing state, and shared attempt counters.
+ALTER TABLE "Content"
+  ADD COLUMN IF NOT EXISTS "tags" TEXT[] NOT NULL DEFAULT '{}',
+  ADD COLUMN IF NOT EXISTS "processingStatus" TEXT NOT NULL DEFAULT 'ready',
+  ADD COLUMN IF NOT EXISTS "processingStartedAt" TIMESTAMP(3);
+CREATE INDEX IF NOT EXISTS "Content_tags_idx" ON "Content" USING GIN ("tags");
+
+CREATE TABLE IF NOT EXISTS "RateLimit" (
+  "key" TEXT PRIMARY KEY,
+  "count" INTEGER NOT NULL,
+  "resetAt" TIMESTAMPTZ(3) NOT NULL
+);
+-- Only this API's database role needs the counters; hosted data APIs must not read them.
+ALTER TABLE "RateLimit" ENABLE ROW LEVEL SECURITY;

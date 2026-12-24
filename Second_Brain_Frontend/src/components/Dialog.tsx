@@ -24,7 +24,7 @@ export default function Dialog({
       if (event.key === "Escape" && !busy) close.current();
       if (event.key !== "Tab") return;
       const targets = panel.current?.querySelectorAll<HTMLElement>(
-        'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), iframe, [tabindex="0"]',
+        'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), iframe, [tabindex="0"]',
       );
       if (!targets?.length) {
         event.preventDefault();

@@ -14,10 +14,19 @@ export async function prepareBookmark(
     description?: string;
     thumbnail?: string;
     sourceText?: string;
+    /** Where sourceText came from: typed by the user, or read from the page they had open. */
+    contentSource?: "provided" | "page";
   },
   dependencies = { extract: scrapeAndSummarize, embed: getEmbedding },
 ) {
-  const extracted = await dependencies.extract(input.link, input.sourceText);
+  const source = input.sourceText
+    ? input.contentSource || "provided"
+    : ("link" as const);
+  const extracted = await dependencies.extract(
+    input.link,
+    input.sourceText,
+    input.contentSource,
+  );
   const title = input.title || extracted.title || new URL(input.link).hostname;
   const description = input.description || extracted.summary;
   let vector: number[] | null = null;
@@ -44,12 +53,12 @@ export async function prepareBookmark(
     description,
     thumbnail: input.thumbnail || extracted.thumbnail,
     extractedContent: extracted.content || null,
-    contentSource: input.sourceText ? "provided" : "link",
+    contentSource: source,
     vector,
     processing: {
       extraction: extracted.extractionStatus,
       coverage: extracted.contentCoverage,
-      inputSource: input.sourceText ? "provided" : "link",
+      inputSource: source,
       summary: input.description ? "provided" : extracted.summarySource,
       indexed: vector !== null,
     },

@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createContentPipeline } from "../dist/services/aiPipeline.js";
 import { prepareBookmark } from "../dist/services/bookmarkPreparation.js";
-import { createContentSchema, sourceTextSchema } from "../dist/validation.js";
+import {
+  createContentSchema,
+  updateContentSchema,
+} from "../dist/validation.js";
 const vector = [1, ...Array(767).fill(0)];
 
 test("provided post text is summarized without trying a blocked site", async () => {
@@ -89,9 +92,12 @@ test("embedding outage keeps supplied source text available for keyword indexing
 });
 
 test("source-text validation prevents empty and excessive input", () => {
-  assert.equal(sourceTextSchema.safeParse({ sourceText: "  " }).success, false);
   assert.equal(
-    sourceTextSchema.safeParse({ sourceText: "a".repeat(80001) }).success,
+    updateContentSchema.safeParse({ sourceText: "  " }).success,
+    false,
+  );
+  assert.equal(
+    updateContentSchema.safeParse({ sourceText: "a".repeat(80001) }).success,
     false,
   );
   assert.equal(
@@ -108,4 +114,32 @@ test("source-text validation prevents empty and excessive input", () => {
     }).sourceText,
     "A meaningful piece of source text.",
   );
+});
+
+test("text read from the open page has no pasted-text label and keeps its title and image", async () => {
+  let context;
+  const extract = createContentPipeline({
+    scrape: async () => {
+      throw new Error("not allowed");
+    },
+    summarize: async (input) => {
+      context = JSON.parse(input);
+      return "Notes on growing herbs.";
+    },
+  });
+  const result = await prepareBookmark(
+    {
+      link: "https://www.instagram.com/p/demo/",
+      title: "Herbs by Sample",
+      thumbnail: "https://images.example/a.jpg",
+      sourceText: "Grow basil and mint on a sunny balcony.",
+      contentSource: "page",
+    },
+    { extract, embed: async () => vector },
+  );
+  assert.equal(result.description, "Notes on growing herbs.");
+  assert.equal(result.title, "Herbs by Sample");
+  assert.equal(result.thumbnail, "https://images.example/a.jpg");
+  assert.equal(result.contentSource, "page");
+  assert.match(context.sourceNote, /could see on the page/);
 });

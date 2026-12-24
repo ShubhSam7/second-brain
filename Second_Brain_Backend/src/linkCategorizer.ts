@@ -193,25 +193,3 @@ export const categories = [
   'document',
   'other'
 ] as const;
-
-/**
- * Validate if a URL is valid
- */
-export function isValidUrl(urlString: string): boolean {
-  try {
-    new URL(urlString);
-    return true;
-  } catch (error) {
-    return false;
-  }
-}
-
-/**
- * Normalize URL (add https if missing)
- */
-export function normalizeUrl(url: string): string {
-  if (!url.startsWith('http://') && !url.startsWith('https://')) {
-    return 'https://' + url;
-  }
-  return url;
-}

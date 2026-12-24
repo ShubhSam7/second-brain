@@ -2,14 +2,15 @@
 import { config } from "dotenv";
 config();
 
-import express, { Request, Response } from "express";
+import express, { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcrypt";
 import cors from "cors";
+import type { Prisma } from "@prisma/client";
 import prisma from "./db.js";
 import { JWT_SECRET, PORT } from "./config.js";
 import { auth } from "./middleware.js";
-import { random } from "./utils.js";
+import { shareCode } from "./utils.js";
 import {
   signupSchema,
   signinSchema,
@@ -18,13 +19,18 @@ import {
   shareLinkSchema,
   contentFilterSchema,
   searchQuerySchema,
-  sourceTextSchema,
+  updateContentSchema,
 } from "./validation.js";
-import { categorizeLink, isValidUrl, normalizeUrl } from "./linkCategorizer.js";
 import {
-  prepareBookmark,
-  embeddingUpdateQuery,
-} from "./services/bookmarkPreparation.js";
+  createBookmark,
+  findSavedCopy,
+  lacksText,
+  libraryFields,
+  presentBookmark,
+  replaceText,
+  retryBookmark,
+} from "./services/bookmarks.js";
+import { clearAttempts, withinLimits } from "./services/rateLimit.js";
 import { searchLibrary } from "./services/search.js";
 
 // Extend Express Request type to include userId from auth middleware
@@ -37,39 +43,43 @@ declare global {
 }
 
 const app = express();
+// Vercel sets the client address itself, so it can be trusted there and nowhere else.
+app.set("trust proxy", Boolean(process.env.VERCEL));
 
 // Middleware
 app.use(cors());
 app.use(express.json({ limit: "512kb" }));
 
-// Prisma error handler utility
-function handlePrismaError(error: any, res: Response): void {
-  if (error.code === "P2002") {
-    // Unique constraint violation
-    res.status(409).json({
-      success: false,
-      message: `${error.meta?.target?.[0] || "Field"} already exists`,
-    });
-  } else if (error.code === "P2025") {
-    // Record not found
-    res.status(404).json({
-      success: false,
-      message: "Resource not found",
-    });
-  } else if (error.code === "P2003") {
-    // Foreign key constraint violation
-    console.error("[Prisma P2003] Foreign key constraint failed:", error.meta);
+/** Explain what the user can fix. Log everything else and keep its details on the server. */
+function sendError(res: Response, error: any, message: string): void {
+  if (error?.name === "ZodError") {
     res.status(400).json({
       success: false,
-      message: "User authentication error. Please sign in again.",
+      message: error.errors[0]?.message || "Validation error",
+      errors: error.errors,
     });
-  } else {
-    res.status(500).json({
-      success: false,
-      message: "Database error occurred",
-    });
+    return;
   }
+  const known: Record<string, [number, string]> = {
+    P2002: [409, "That already exists"],
+    P2003: [400, "User authentication error. Please sign in again."],
+    P2025: [404, "Resource not found"],
+  };
+  const [status, text] = known[error?.code] || [500, message];
+  if (status === 500 || error?.code === "P2003")
+    console.error(`[API] ${message}`, {
+      kind: error?.name,
+      code: error?.code,
+      detail: error?.message,
+    });
+  res.status(status).json({ success: false, message: text });
 }
+
+// Each save uses paid reading, summary and indexing services.
+const saveLimits = (userId: string) => [
+  { key: `save-hour:${userId}`, max: 60, seconds: 3600 },
+  { key: `save-day:${userId}`, max: 300, seconds: 86_400 },
+];
 
 // Health check endpoint
 app.get("/health", (req, res) => {
@@ -83,6 +93,8 @@ app.post("/api/v1/signup", async (req, res) => {
     // Validate input with Zod
     const validatedData = signupSchema.parse(req.body);
     const { username, password } = validatedData;
+    const limits = [{ key: `signup:${req.ip}`, max: 10, seconds: 3600 }];
+    if (!(await withinLimits(res, "sign-up attempts", limits))) return;
 
     // Check if user already exists
     const existingUser = await prisma.user.findUnique({
@@ -112,24 +124,8 @@ app.post("/api/v1/signup", async (req, res) => {
       success: true,
       message: "User created successfully",
     });
-  } catch (e: any) {
-    if (e.name === "ZodError") {
-      res.status(400).json({
-        success: false,
-        message: "Validation error",
-        errors: e.errors,
-      });
-      return;
-    }
-    if (e.code && e.code.startsWith("P")) {
-      handlePrismaError(e, res);
-      return;
-    }
-    res.status(500).json({
-      success: false,
-      message: "Internal server error",
-      error: e.message,
-    });
+  } catch (e) {
+    sendError(res, e, "Something went wrong. Please try again.");
   }
 });
 
@@ -138,6 +134,13 @@ app.post("/api/v1/signin", async (req, res) => {
     // Validate input with Zod
     const validatedData = signinSchema.parse(req.body);
     const { username, password } = validatedData;
+    // Counted per address, so a stranger cannot lock someone else out of their account.
+    const account = `signin:${req.ip}:${username}`;
+    const limits = [
+      { key: account, max: 10, seconds: 900 },
+      { key: `signin:${req.ip}`, max: 60, seconds: 900 },
+    ];
+    if (!(await withinLimits(res, "sign-in attempts", limits))) return;
 
     // Find user
     const user = await prisma.user.findUnique({
@@ -162,6 +165,8 @@ app.post("/api/v1/signin", async (req, res) => {
       return;
     }
 
+    await clearAttempts(account);
+
     // Generate JWT token
     const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: "7d" });
 
@@ -171,20 +176,8 @@ app.post("/api/v1/signin", async (req, res) => {
       token: token,
       username: user.username,
     });
-  } catch (e: any) {
-    if (e.name === "ZodError") {
-      res.status(400).json({
-        success: false,
-        message: "Validation error",
-        errors: e.errors,
-      });
-      return;
-    }
-    res.status(500).json({
-      success: false,
-      message: "Internal server error",
-      error: e.message,
-    });
+  } catch (e) {
+    sendError(res, e, "Something went wrong. Please try again.");
   }
 });
 
@@ -195,116 +188,50 @@ app.post(
   auth,
   async (req: Request, res: Response): Promise<void> => {
     try {
-      console.log("[POST /api/v1/content] userId from auth:", req.userId);
+      const userId = req.userId!;
+      const input = createContentSchema.parse(req.body);
 
-      // Ensure userId exists
-      if (!req.userId) {
-        res.status(401).json({
-          success: false,
-          message: "User authentication failed",
+      const saved = await findSavedCopy(userId, input.link);
+      // Text for a saved link that could not be read before completes that bookmark.
+      const completes = saved && input.sourceText && lacksText(saved);
+      if (saved && !completes) {
+        res.json({
+          success: true,
+          alreadySaved: true,
+          message: "Already saved",
+          content: presentBookmark(saved),
         });
         return;
       }
+      if (!(await withinLimits(res, "saves", saveLimits(userId)))) return;
 
-      // Validate input with Zod
-      const validatedData = createContentSchema.parse(req.body);
-      let { link, title, type, description, thumbnail, sourceText } =
-        validatedData;
-
-      // Normalize URL
-      link = normalizeUrl(link);
-
-      // Validate URL
-      if (!isValidUrl(link)) {
-        res.status(400).json({
-          success: false,
-          message: "Invalid URL format",
+      if (completes) {
+        const content = await replaceText(saved, {
+          sourceText: input.sourceText!,
+          contentSource: input.contentSource,
+          thumbnail: input.thumbnail,
+          title:
+            saved.title === new URL(saved.link).hostname
+              ? input.title
+              : undefined,
+        });
+        res.json({
+          success: true,
+          alreadySaved: true,
+          message: "Already saved. Its text has been added.",
+          content: presentBookmark(content),
         });
         return;
       }
-
-      // Auto-categorize link if type not provided
-      const linkInfo = categorizeLink(link);
-      const finalType = type || linkInfo.type;
-      const category = linkInfo.category;
-      const domain = linkInfo.domain;
-
-      const prepared = await prepareBookmark({
-        link,
-        title,
-        description,
-        thumbnail,
-        sourceText,
-      });
-
-      const savedContent = await prisma.$transaction(async (tx) => {
-        const content = await tx.content.create({
-          data: {
-            link,
-            type: finalType,
-            category,
-            domain,
-            title: prepared.title,
-            description: prepared.description,
-            thumbnail: prepared.thumbnail,
-            extractedContent: prepared.extractedContent,
-            contentSource: prepared.contentSource,
-            userId: req.userId!,
-          },
-        });
-
-        console.log(`[Database] Content created with ID: ${content.id}`);
-
-        await tx.$executeRaw(embeddingUpdateQuery(content.id, prepared.vector));
-
-        return content;
-      });
-      res.status(201).json({
+      const { content, created } = await createBookmark(userId, input);
+      res.status(created ? 201 : 200).json({
         success: true,
-        message: "Content added successfully",
-        processing: prepared.processing,
-        content: {
-          id: savedContent.id,
-          link: savedContent.link,
-          type: savedContent.type,
-          category: savedContent.category,
-          domain: savedContent.domain,
-          title: savedContent.title,
-          description: savedContent.description,
-          thumbnail: savedContent.thumbnail,
-          createdAt: savedContent.createdAt,
-          updatedAt: savedContent.updatedAt,
-        },
+        alreadySaved: !created,
+        message: created ? "Saved" : "Already saved",
+        content: presentBookmark(content),
       });
-    } catch (e: any) {
-      console.error("[POST /api/v1/content] Error:", e);
-
-      if (e.name === "ZodError") {
-        console.error(
-          "[POST /api/v1/content] Zod validation errors:",
-          e.errors,
-        );
-        res.status(400).json({
-          success: false,
-          message: "Validation error",
-          errors: e.errors,
-        });
-        return;
-      }
-      if (e.code && e.code.startsWith("P")) {
-        console.error(
-          "[POST /api/v1/content] Prisma error:",
-          e.code,
-          e.message,
-        );
-        handlePrismaError(e, res);
-        return;
-      }
-      res.status(500).json({
-        success: false,
-        message: "Failed to add content",
-        error: e.message,
-      });
+    } catch (e) {
+      sendError(res, e, "Failed to add content");
     }
   },
 );
@@ -316,39 +243,38 @@ app.get(
     try {
       // Parse query parameters
       const filters = contentFilterSchema.parse(req.query);
-      const { type, category, limit = 100, offset = 0 } = filters;
+      const {
+        type,
+        category,
+        tag,
+        from,
+        ids,
+        sort,
+        limit = 100,
+        offset = 0,
+      } = filters;
 
-      // Build where clause
-      const where: any = {
+      const where: Prisma.ContentWhereInput = {
         userId: req.userId!,
+        type,
+        category,
+        tags: tag ? { has: tag } : undefined,
+        createdAt: from ? { gte: new Date(from) } : undefined,
+        id: ids ? { in: ids } : undefined,
       };
-
-      if (type) {
-        where.type = type;
-      }
-
-      if (category) {
-        where.category = category;
-      }
+      const order = {
+        recent: { createdAt: "desc" },
+        oldest: { createdAt: "asc" },
+        title: { title: "asc" },
+      } as const;
 
       // Fetch content with pagination
       const [content, total] = await Promise.all([
         prisma.content.findMany({
           where,
-          select: {
-            id: true,
-            link: true,
-            title: true,
-            description: true,
-            type: true,
-            category: true,
-            domain: true,
-            thumbnail: true,
-            userId: true,
-            createdAt: true,
-            updatedAt: true,
-          },
-          orderBy: { createdAt: "desc" },
+          select: libraryFields,
+          // The id settles ties, so no item is skipped between pages.
+          orderBy: [order[sort], { id: "asc" }],
           skip: offset,
           take: limit,
         }),
@@ -357,7 +283,7 @@ app.get(
 
       res.json({
         success: true,
-        content: content,
+        content: content.map(presentBookmark),
         pagination: {
           total,
           limit,
@@ -365,20 +291,8 @@ app.get(
           hasMore: offset + limit < total,
         },
       });
-    } catch (e: any) {
-      if (e.name === "ZodError") {
-        res.status(400).json({
-          success: false,
-          message: "Invalid query parameters",
-          errors: e.errors,
-        });
-        return;
-      }
-      res.status(500).json({
-        success: false,
-        message: "Failed to fetch content",
-        error: e.message,
-      });
+    } catch (e) {
+      sendError(res, e, "Failed to fetch content");
     }
   },
 );
@@ -387,88 +301,70 @@ app.patch(
   "/api/v1/content/:contentId",
   auth,
   async (req: Request, res: Response): Promise<void> => {
-    const validated = sourceTextSchema.safeParse(req.body);
-    if (!validated.success) {
-      res
-        .status(400)
-        .json({
-          success: false,
-          message: "Add post text between 20 and 80,000 characters",
-          errors: validated.error.issues,
-        });
-      return;
-    }
     try {
+      const userId = req.userId!;
+      const { title, tags, sourceText } = updateContentSchema.parse(req.body);
       const existing = await prisma.content.findFirst({
-        where: { id: req.params.contentId, userId: req.userId! },
+        where: { id: req.params.contentId, userId },
       });
       if (!existing) {
         res.status(404).json({ success: false, message: "Bookmark not found" });
         return;
       }
-      const prepared = await prepareBookmark({
-        link: existing.link,
-        title: validated.data.title || existing.title,
-        sourceText: validated.data.sourceText,
-        thumbnail: existing.thumbnail || undefined,
-      });
-      const content = await prisma.$transaction(async (tx) => {
-        const updated = await tx.content.updateMany({
-          where: {
-            id: existing.id,
-            userId: req.userId!,
-            updatedAt: existing.updatedAt,
-          },
-          data: {
-            title: prepared.title,
-            description: prepared.description,
-            extractedContent: prepared.extractedContent,
-            contentSource: "provided",
-          },
-        });
-        if (!updated.count) return null;
-        await tx.$executeRaw(
-          embeddingUpdateQuery(existing.id, prepared.vector),
-        );
-        return tx.content.findUnique({
+      if (!sourceText) {
+        const content = await prisma.content.update({
           where: { id: existing.id },
-          select: {
-            id: true,
-            title: true,
-            link: true,
-            description: true,
-            thumbnail: true,
-            type: true,
-            category: true,
-            domain: true,
-            createdAt: true,
-            updatedAt: true,
-          },
+          data: { title, tags },
         });
+        res.json({
+          success: true,
+          content: presentBookmark(content),
+          message: "Changes saved",
+        });
+        return;
+      }
+      if (!(await withinLimits(res, "saves", saveLimits(userId)))) return;
+      const content = await replaceText(existing, { title, tags, sourceText });
+      res.json({
+        success: true,
+        content: presentBookmark(content),
+        message: "Text saved. The summary is being updated.",
       });
+    } catch (e) {
+      sendError(res, e, "Could not update this bookmark. Please try again.");
+    }
+  },
+);
+
+app.post(
+  "/api/v1/content/:contentId/retry",
+  auth,
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const userId = req.userId!;
+      const existing = await prisma.content.findFirst({
+        where: { id: req.params.contentId, userId },
+      });
+      if (!existing) {
+        res.status(404).json({ success: false, message: "Bookmark not found" });
+        return;
+      }
+      if (!(await withinLimits(res, "saves", saveLimits(userId)))) return;
+      const content = await retryBookmark(existing);
       if (!content) {
-        res
-          .status(409)
-          .json({
-            success: false,
-            message:
-              "This bookmark changed while saving. Please reopen it and try again.",
-          });
+        res.status(409).json({
+          success: false,
+          message: "This bookmark does not need another try",
+        });
         return;
       }
       res.json({
         success: true,
-        content,
-        processing: prepared.processing,
-        message: "Post text saved and search updated",
+        content: presentBookmark(content),
+        message: "Trying again",
       });
-    } catch {
-      res
-        .status(500)
-        .json({
-          success: false,
-          message: "Could not update this bookmark. Please try again.",
-        });
+    } catch (e) {
+      sendError(res, e, "Could not try again. Please wait a moment.");
     }
   },
 );
@@ -502,24 +398,8 @@ app.delete(
         success: true,
         message: "Content deleted successfully",
       });
-    } catch (e: any) {
-      if (e.name === "ZodError") {
-        res.status(400).json({
-          success: false,
-          message: "Invalid content ID",
-          errors: e.errors,
-        });
-        return;
-      }
-      if (e.code && e.code.startsWith("P")) {
-        handlePrismaError(e, res);
-        return;
-      }
-      res.status(500).json({
-        success: false,
-        message: "Failed to delete content",
-        error: e.message,
-      });
+    } catch (e) {
+      sendError(res, e, "Failed to delete content");
     }
   },
 );
@@ -545,19 +425,35 @@ app.get(
       const search = await searchLibrary(req.userId!, q, limit, {
         query: (query) => prisma.$queryRaw(query),
       });
-      res.json({ success: true, query: q, ...search });
-    } catch (e: any) {
-      console.error("[Semantic Search] Error:", e.message);
-      res.status(500).json({
-        success: false,
-        message: "Search failed",
-        error: e.message,
+      res.json({
+        success: true,
+        query: q,
+        ...search,
+        results: search.results.map(presentBookmark),
       });
+    } catch (e) {
+      sendError(res, e, "Search failed");
     }
   },
 );
 
 // ============= SHARING ENDPOINTS =============
+
+// Declared before "/brain/:shareLink", which would otherwise answer it.
+app.get(
+  "/api/v1/brain/share",
+  auth,
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const link = await prisma.link.findUnique({
+        where: { userId: req.userId! },
+      });
+      res.json({ success: true, hash: link?.hash ?? null });
+    } catch (e) {
+      sendError(res, e, "Could not check whether your library is shared");
+    }
+  },
+);
 
 app.post(
   "/api/v1/brain/share",
@@ -585,7 +481,7 @@ app.post(
         }
 
         // Create new share link
-        const hash = random(10);
+        const hash = shareCode();
         const newLink = await prisma.link.create({
           data: {
             userId: req.userId!,
@@ -611,24 +507,8 @@ app.post(
           message: "Share link removed successfully",
         });
       }
-    } catch (e: any) {
-      if (e.name === "ZodError") {
-        res.status(400).json({
-          success: false,
-          message: "Validation error",
-          errors: e.errors,
-        });
-        return;
-      }
-      if (e.code && e.code.startsWith("P")) {
-        handlePrismaError(e, res);
-        return;
-      }
-      res.status(500).json({
-        success: false,
-        message: "Failed to update share link",
-        error: e.message,
-      });
+    } catch (e) {
+      sendError(res, e, "Failed to update share link");
     }
   },
 );
@@ -680,16 +560,27 @@ app.get("/api/v1/brain/:shareLink", async (req, res) => {
       username: link.user.username,
       content: content,
     });
-  } catch (e: any) {
-    res.status(500).json({
-      success: false,
-      message: "Failed to fetch shared brain",
-      error: e.message,
-    });
+  } catch (e) {
+    sendError(res, e, "Failed to fetch shared brain");
   }
 });
 
 // ============= UTILITY ENDPOINTS =============
+
+app.get(
+  "/api/v1/content/tags",
+  auth,
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const tags = await prisma.$queryRaw`
+        SELECT tag, count(*)::int AS count FROM "Content", unnest(tags) AS tag
+        WHERE "userId" = ${req.userId!} GROUP BY tag ORDER BY count DESC, tag LIMIT 100`;
+      res.json({ success: true, tags });
+    } catch (e) {
+      sendError(res, e, "Failed to fetch tags");
+    }
+  },
+);
 
 // Get content grouped by category
 app.get(
@@ -719,12 +610,8 @@ app.get(
           count: cat._count.category,
         })),
       });
-    } catch (e: any) {
-      res.status(500).json({
-        success: false,
-        message: "Failed to fetch categories",
-        error: e.message,
-      });
+    } catch (e) {
+      sendError(res, e, "Failed to fetch categories");
     }
   },
 );
@@ -737,6 +624,24 @@ app.get("/", (req, res) => {
     version: "1.0.0",
   });
 });
+
+// Malformed or oversized requests; without this Express answers with an HTML error page.
+app.use(
+  (error: any, _req: Request, res: Response, _next: NextFunction): void => {
+    const status =
+      error?.status === 413 ? 413 : error?.status < 500 ? 400 : 500;
+    if (status === 500) console.error("[API] Unhandled error", error?.name);
+    res.status(status).json({
+      success: false,
+      message:
+        status === 413
+          ? "That is too much text to save at once"
+          : status === 400
+            ? "The request could not be read"
+            : "Something went wrong. Please try again.",
+    });
+  },
+);
 
 // IMPORTANT: Only listen on port if NOT running on Vercel
 // Vercel sets 'process.env.VERCEL' to '1' automatically

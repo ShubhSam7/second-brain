@@ -1,9 +1,4 @@
-export function random(len: number){
-    let options = "qwertyuiop12345asdfghnbvcx";
-    let length = options.length;
-    let ans = "";
-    for(let i=0; i<len; i++){
-        ans += options[Math.floor(Math.random() * length)]
-    }
-    return ans;
-}
+import { randomBytes } from "node:crypto";
+
+/** An unguessable code for public library links. */
+export const shareCode = () => randomBytes(16).toString("base64url");

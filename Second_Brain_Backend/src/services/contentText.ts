@@ -6,7 +6,7 @@ export const SUMMARY_CONTEXT_CHARACTERS = 20_000;
 
 export interface ScrapedDocument {
   markdown?: string;
-  contentScope?: "post" | "readme" | "metadata" | "provided";
+  contentScope?: "post" | "readme" | "metadata" | "provided" | "page";
   metadata?: {
     title?: string;
     ogTitle?: string;
@@ -77,7 +77,10 @@ function metadataText(value: unknown): string {
 
 export function extractDocument(url: string, document: ScrapedDocument) {
   const metadata = document.metadata || {};
-  if (document.contentScope === "provided") {
+  if (
+    document.contentScope === "provided" ||
+    document.contentScope === "page"
+  ) {
     const content = selectContext(
       cleanText(document.markdown || ""),
       MAX_CONTENT_CHARACTERS,
@@ -91,7 +94,9 @@ export function extractDocument(url: string, document: ScrapedDocument) {
       extractionStatus: "content" as const,
       contentCoverage: "partial" as const,
       coverageNote:
-        "The user supplied this text. Summarize only these notes or caption, not unseen page or video content.",
+        document.contentScope === "page"
+          ? "This is the text the user could see on the page, such as a post, caption or video description. Do not claim to have read the full page, comments, or watched the video."
+          : "The user supplied this text. Summarize only these notes or caption, not unseen page or video content.",
     };
   }
   const hostname = new URL(url).hostname.replace(/^(?:www\.|m\.|mobile\.)/, "");
@@ -142,6 +147,10 @@ export function extractDocument(url: string, document: ScrapedDocument) {
         "Only the video description was available, not a transcript.";
     }
   }
+  if (hostname === "tiktok.com" || hostname.endsWith(".tiktok.com")) {
+    partial = true;
+    coverageNote = "Only the caption was available, not the video itself.";
+  }
   const heading = markdown.match(/^#\s+(.+)$/m)?.[1];
   const title = (
     metadataText(metadata.ogTitle) ||
@@ -167,7 +176,7 @@ export function extractDocument(url: string, document: ScrapedDocument) {
       title,
     ) ||
     (markdown.length < 2000 &&
-      /^(?:#\s*)?(?:verify you are human|enable javascript and cookies to continue|access denied)[.!\s]*$/im.test(
+      /^(?:#\s*)?(?:verify you are human|enable javascript and cookies to continue|access denied)[.!\s]*$|you['’]ve been blocked by network security/im.test(
         markdown,
       ));
   if (blocked) description = "";

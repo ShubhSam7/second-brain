@@ -46,6 +46,14 @@ export type CategoryType =
   | "document"
   | "other";
 
+/** What is happening to the text and summary of a saved link. */
+export type ProcessingStatus =
+  | "processing"
+  | "ready"
+  | "unindexed" // Found by keyword, but not by meaning.
+  | "needs_text" // The page could not be read.
+  | "failed";
+
 export interface Content {
   id: string;
   link: string;
@@ -56,6 +64,7 @@ export interface Content {
   description?: string;
   thumbnail?: string;
   tags?: string[];
+  processingStatus?: ProcessingStatus;
   userId: string;
   createdAt: string;
   updatedAt: string;
@@ -83,6 +92,27 @@ export interface CreateContentData {
   description?: string;
   thumbnail?: string;
   sourceText?: string;
+  tags?: string[];
+}
+
+export interface UpdateContentData {
+  title?: string;
+  tags?: string[];
+  sourceText?: string;
+}
+
+export interface ContentFilters {
+  type?: ContentType;
+  category?: CategoryType;
+  tag?: string;
+  /** Only items saved after this moment (ISO date). */
+  from?: string;
+  sort?: "recent" | "oldest" | "title";
+}
+
+export interface TagCount {
+  tag: string;
+  count: number;
 }
 
 export interface ApiResponse<T = unknown> {
@@ -103,25 +133,9 @@ export interface ContentResponse {
   };
 }
 
-export interface CategoryCount {
-  category: CategoryType;
-  count: number;
-}
-
-export interface CategoriesResponse {
-  success: boolean;
-  categories: CategoryCount[];
-}
-
 export interface ContentSaveResponse {
   success: boolean;
   content: Content;
   message: string;
-  processing?: {
-    extraction: "content" | "metadata" | "unavailable";
-    coverage: "full" | "partial" | "metadata" | "unavailable";
-    inputSource: "provided" | "link";
-    summary: string;
-    indexed: boolean;
-  };
+  alreadySaved?: boolean;
 }

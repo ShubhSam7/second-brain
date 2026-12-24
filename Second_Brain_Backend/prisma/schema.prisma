@@ -37,6 +37,10 @@ model Content {
   embeddingModel        String?
   extractedContent      String?
   contentSource         String @default("link")
+  tags                  String[] @default([])
+  // processing | ready | unindexed | needs_text | failed
+  processingStatus      String @default("ready")
+  processingStartedAt   DateTime?
   searchDocument        Unsupported("tsvector")? @default(dbgenerated())
   searchText            String? @default(dbgenerated())
 
@@ -47,6 +51,7 @@ model Content {
   @@index([userId, embeddingModel])
   @@index([searchDocument], type: Gin)
   @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@index([tags], type: Gin)
   @@index([category])
   @@index([type])
   @@index([createdAt])
@@ -59,4 +64,10 @@ model Link {
 
   userId    String   @unique
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model RateLimit {
+  key     String   @id
+  count   Int
+  resetAt DateTime @db.Timestamptz(3)
 }

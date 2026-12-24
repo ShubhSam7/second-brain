@@ -1,9 +1,12 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   BookOpen,
   Check,
+  ChevronDown,
   ChevronRight,
+  CircleAlert,
+  Globe,
   LayoutGrid,
   List,
   LoaderCircle,
@@ -16,105 +19,203 @@ import {
 } from "lucide-react";
 import Card from "../components/Card";
 import CreateContentModel from "../components/CreateContentModel";
+import ShareDialog from "../components/ShareDialog";
 import SideBar from "../components/SideBar";
 import { SearchBar } from "../components/SearchBar";
-import { useContent } from "../hooks/useContent";
-import { createShareLink, getCurrentUser, removeShareLink } from "../lib/api";
-import type { CategoryType, Content, ContentType } from "../lib/types";
+import { useContent, useProcessingUpdates } from "../hooks/useContent";
+import { useSharing } from "../hooks/useSharing";
+import { getCurrentUser, getTags, retryContent } from "../lib/api";
+import type {
+  CategoryType,
+  Content,
+  ContentFilters,
+  ContentSaveResponse,
+  ContentType,
+  TagCount,
+} from "../lib/types";
+
+const titles: Record<string, string> = {
+  all: "All content",
+  article: "Articles",
+  youtube: "YouTube",
+  spotify: "Spotify",
+  twitter: "Twitter",
+  instagram: "Instagram",
+  linkedin: "LinkedIn",
+  github: "GitHub",
+  other: "Other links",
+};
+const periods = [
+  { days: 0, label: "Any time" },
+  { days: 7, label: "Past week" },
+  { days: 30, label: "Past month" },
+  { days: 365, label: "Past year" },
+];
+
+const noticeFor = (result: ContentSaveResponse, edited: boolean) =>
+  edited
+    ? result.message
+    : result.alreadySaved
+      ? `Already in your library: “${result.content.title}”`
+      : "Saved. We’re reading the page now; the summary will follow.";
 
 export default function DashBoard() {
-  const [modelOpen, setModelOpen] = useState(false);
-  const [editingContent, setEditingContent] = useState<Content | null>(null);
-  const openNewContent = () => {
-    setEditingContent(null);
-    setModelOpen(true);
-  };
+  const [editor, setEditor] = useState<{ existing: Content | null } | null>(
+    null,
+  );
+  const [confirmShare, setConfirmShare] = useState(false);
   const [activeFilter, setActiveFilter] = useState<
     ContentType | CategoryType | "all"
   >("all");
-  const [shareLink, setShareLink] = useState<string | null>(null);
-  const [isSharing, setIsSharing] = useState(false);
+  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [tags, setTags] = useState<TagCount[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchResults, setSearchResults] = useState<Content[] | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchVersion, setSearchVersion] = useState(0);
-  const resetSearch = () => {
-    setSearchResults(null);
-    setSort("recent");
-    setSearchLoading(false);
-    setSearchVersion((version) => version + 1);
-  };
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{
+    text: string;
+    failed?: boolean;
+  } | null>(null);
   const [layout, setLayout] = useState<"grid" | "list">("grid");
-  const [sort, setSort] = useState("recent");
-  const filter =
-    activeFilter === "all"
-      ? undefined
-      : activeFilter === "article"
-        ? { category: "article" as CategoryType }
-        : { type: activeFilter as ContentType };
-  const { content, loading, error, fetchContent, removeContent } =
-    useContent(filter);
+  const [sort, setSort] =
+    useState<NonNullable<ContentFilters["sort"]>>("recent");
+  const [searchSort, setSearchSort] = useState("relevance");
+  const [period, setPeriod] = useState(0);
+  const from = useMemo(
+    () =>
+      period
+        ? new Date(Date.now() - period * 86_400_000).toISOString()
+        : undefined,
+    [period],
+  );
+  const sharing = useSharing();
+  const {
+    content,
+    total,
+    hasMore,
+    loading,
+    loadingMore,
+    error,
+    reload,
+    loadMore,
+    updateItem,
+    removeItem,
+  } = useContent({
+    ...(activeFilter === "article"
+      ? { category: "article" as const }
+      : activeFilter === "all"
+        ? {}
+        : { type: activeFilter as ContentType }),
+    tag: activeTag ?? undefined,
+    from,
+    sort,
+  });
+
+  const refreshTags = useCallback(() => {
+    getTags()
+      .then(setTags)
+      .catch(() => {
+        /* The library works without the tag list. */
+      });
+  }, []);
+  useEffect(refreshTags, [refreshTags]);
+
+  const updateEverywhere = useCallback(
+    (item: Content) => {
+      updateItem(item);
+      setSearchResults(
+        (previous) =>
+          previous?.map((old) =>
+            old.id === item.id ? { ...old, ...item } : old,
+          ) ?? null,
+      );
+    },
+    [updateItem],
+  );
+  const shown = searchResults ?? content;
+  useProcessingUpdates(shown, updateEverywhere);
+
   const displayed = useMemo(
     () =>
-      [...(searchResults ?? content)].sort((a, b) =>
-        sort === "relevance"
-          ? 0
-          : sort === "title"
-            ? a.title.localeCompare(b.title)
-            : sort === "oldest"
-              ? Date.parse(a.createdAt) - Date.parse(b.createdAt)
-              : Date.parse(b.createdAt) - Date.parse(a.createdAt),
-      ),
-    [content, searchResults, sort],
+      searchResults && searchSort !== "relevance"
+        ? [...searchResults].sort((a, b) =>
+            searchSort === "title"
+              ? a.title.localeCompare(b.title)
+              : searchSort === "oldest"
+                ? Date.parse(a.createdAt) - Date.parse(b.createdAt)
+                : Date.parse(b.createdAt) - Date.parse(a.createdAt),
+          )
+        : shown,
+    [shown, searchResults, searchSort],
   );
-  const titles: Record<string, string> = {
-    all: "All content",
-    article: "Articles",
-    youtube: "YouTube",
-    spotify: "Spotify",
-    twitter: "Twitter",
-    instagram: "Instagram",
-    linkedin: "LinkedIn",
-    github: "GitHub",
-    other: "Other links",
-  };
-  const title =
-    searchResults !== null
-      ? "Search results"
+  const searching = searchResults !== null;
+  const count = searching ? displayed.length : total;
+  const filtered = activeFilter !== "all" || Boolean(activeTag) || period > 0;
+  const title = searching
+    ? "Search results"
+    : activeTag
+      ? `#${activeTag}`
       : titles[activeFilter] || activeFilter;
-  const handleShare = async () => {
-    setIsSharing(true);
-    setNotice("");
+
+  const clearSearch = () => {
+    setSearchResults(null);
+    setSearchSort("relevance");
+    setSearchLoading(false);
+  };
+  const resetSearch = () => {
+    clearSearch();
+    setSearchVersion((version) => version + 1);
+  };
+  const showLibrary = (
+    filter: ContentType | CategoryType | "all",
+    tag: string | null = null,
+  ) => {
+    setActiveFilter(filter);
+    setActiveTag(tag);
+    resetSearch();
+  };
+  const openNewContent = () => setEditor({ existing: null });
+
+  const startSharing = async () => {
+    const link = await sharing.start();
     try {
-      if (shareLink) {
-        await removeShareLink();
-        setShareLink(null);
-        setNotice("Your share link has been removed.");
-      } else {
-        const response = await createShareLink();
-        const link = `${window.location.origin}/brain/${response.hash}`;
-        setShareLink(link);
-        try {
-          await navigator.clipboard.writeText(link);
-          setNotice("Your library link is ready and copied to your clipboard.");
-        } catch {
-          setNotice(
-            "Your library link is ready. Copy it using the field below.",
-          );
-        }
-      }
+      await navigator.clipboard.writeText(link);
+      setNotice({
+        text: "Your library is public. The link is copied to your clipboard.",
+      });
     } catch {
-      setNotice("We couldn’t update your share link. Please try again.");
+      setNotice({
+        text: "Your library is public. Copy the link from the field below.",
+      });
+    }
+  };
+  const [stopping, setStopping] = useState(false);
+  const handleShare = async () => {
+    setNotice(null);
+    if (sharing.state === "error") return sharing.check();
+    if (!sharing.link) return setConfirmShare(true);
+    setStopping(true);
+    try {
+      await sharing.stop();
+      setNotice({
+        text: "Your library is private again. The old link no longer works.",
+      });
+    } catch {
+      setNotice({
+        text: "Your library is still public. We couldn’t remove the link; please try again.",
+        failed: true,
+      });
     } finally {
-      setIsSharing(false);
+      setStopping(false);
     }
   };
   const handleDelete = async (id: string) => {
-    await removeContent(id);
+    await removeItem(id);
     setSearchResults(
       (previous) => previous?.filter((item) => item.id !== id) ?? null,
     );
+    refreshTags();
   };
   return (
     <div className="dashboard-page">
@@ -126,13 +227,11 @@ export default function DashBoard() {
         />
       )}
       <SideBar
-        activeFilter={activeFilter}
-        onFilterChange={(value) => {
-          setActiveFilter(value);
-          setSearchResults(null);
-          setSort("recent");
-          setSearchLoading(false);
-        }}
+        activeFilter={activeTag ? undefined : activeFilter}
+        onFilterChange={showLibrary}
+        tags={tags}
+        activeTag={activeTag}
+        onTagChange={(tag) => showLibrary("all", tag)}
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
       />
@@ -161,7 +260,7 @@ export default function DashBoard() {
                 YOUR PERSONAL CORNER OF THE INTERNET
               </span>
               <h1>
-                {activeFilter === "all" && searchResults === null ? (
+                {activeFilter === "all" && !activeTag && !searching ? (
                   <>
                     A little more connected<span>.</span>
                   </>
@@ -170,7 +269,7 @@ export default function DashBoard() {
                 )}
               </h1>
               <p>
-                {activeFilter === "all"
+                {activeFilter === "all" && !activeTag
                   ? `Welcome back${getCurrentUser() ? `, ${getCurrentUser()}` : ""}. Make room for what inspires you.`
                   : "The things that caught your eye. All in one place."}
               </p>
@@ -179,14 +278,18 @@ export default function DashBoard() {
               <button
                 className="app-secondary"
                 onClick={handleShare}
-                disabled={isSharing}
+                disabled={stopping || sharing.state === "loading"}
               >
-                {isSharing ? (
+                {stopping || sharing.state === "loading" ? (
                   <LoaderCircle size={16} className="animate-spin" />
                 ) : (
                   <Share2 size={16} />
                 )}
-                {shareLink ? "Stop sharing" : "Share brain"}
+                {sharing.state === "error"
+                  ? "Check sharing again"
+                  : sharing.link
+                    ? "Stop sharing"
+                    : "Share brain"}
               </button>
               <button className="action-primary" onClick={openNewContent}>
                 <Plus size={17} /> Add content
@@ -194,59 +297,95 @@ export default function DashBoard() {
             </div>
           </div>
           {notice && (
-            <div className="app-notice" role="status">
-              <Check size={16} />
-              <span>{notice}</span>
+            <div
+              className={`app-notice ${notice.failed ? "is-error" : ""}`}
+              role={notice.failed ? "alert" : "status"}
+            >
+              {notice.failed ? <CircleAlert size={16} /> : <Check size={16} />}
+              <span>{notice.text}</span>
               <button
                 aria-label="Dismiss message"
-                onClick={() => setNotice("")}
+                onClick={() => setNotice(null)}
               >
                 <X size={15} />
               </button>
             </div>
           )}
-          {shareLink && (
+          {sharing.state === "error" && (
+            <div className="app-notice is-error" role="alert">
+              <CircleAlert size={16} />
+              <span>
+                We couldn’t check whether your library is public. Use “Check
+                sharing again” to find out.
+              </span>
+            </div>
+          )}
+          {sharing.link && (
             <div className="share-link-field">
-              <label htmlFor="share-link">Public library link</label>
+              <span className="public-badge">
+                <Globe size={13} /> Public
+              </span>
+              <label htmlFor="share-link">
+                Anyone with this link can see your library
+              </label>
               <input
                 id="share-link"
                 readOnly
-                value={shareLink}
+                value={sharing.link}
                 onFocus={(event) => event.target.select()}
               />
             </div>
           )}
           <SearchBar
-            key={`${activeFilter}-${searchVersion}`}
+            key={searchVersion}
             onResults={(results) => {
               setSearchResults(results);
-              setSort("relevance");
+              setSearchSort("relevance");
             }}
-            onClear={() => {
-              setSearchResults(null);
-              setSort("recent");
-            }}
+            onClear={clearSearch}
             onSearchStart={() => setSearchLoading(true)}
             onSearchEnd={() => setSearchLoading(false)}
           />
           <div className="library-toolbar">
             <div>
               <h2>{title}</h2>
-              <span className="content-count">{displayed.length}</span>
-              {searchResults !== null && (
-                <button className="clear-results" onClick={resetSearch}>
+              <span className="content-count">{count}</span>
+              {(searching || activeTag) && (
+                <button
+                  className="clear-results"
+                  onClick={() => showLibrary("all")}
+                >
                   <ArrowLeft size={13} /> All content
                 </button>
               )}
             </div>
             <div className="library-controls">
+              {!searching && (
+                <label className="sort-label">
+                  <span className="sr-only">Show items saved in</span>
+                  <select
+                    value={period}
+                    onChange={(event) => setPeriod(Number(event.target.value))}
+                  >
+                    {periods.map(({ days, label }) => (
+                      <option key={days} value={days}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label className="sort-label">
                 <span className="sr-only">Sort content</span>
                 <select
-                  value={sort}
-                  onChange={(event) => setSort(event.target.value)}
+                  value={searching ? searchSort : sort}
+                  onChange={(event) =>
+                    searching
+                      ? setSearchSort(event.target.value)
+                      : setSort(event.target.value as typeof sort)
+                  }
                 >
-                  {searchResults !== null && (
+                  {searching && (
                     <option value="relevance">Most relevant</option>
                   )}
                   <option value="recent">Recently added</option>
@@ -280,12 +419,12 @@ export default function DashBoard() {
               <h3>Making room for your ideas…</h3>
               <p>Your library will be here in a moment.</p>
             </div>
-          ) : error && searchResults === null ? (
+          ) : error && !searching && !content.length ? (
             <div className="content-state" role="alert">
               <RefreshCw size={26} />
               <h3>Your library couldn’t load.</h3>
               <p>{error}. Let’s give that another try.</p>
-              <button className="app-secondary" onClick={fetchContent}>
+              <button className="app-secondary" onClick={reload}>
                 <RefreshCw size={15} /> Try again
               </button>
             </div>
@@ -298,74 +437,111 @@ export default function DashBoard() {
                 A LITTLE SPACE. ENDLESS POSSIBILITIES.
               </span>
               <h3>
-                {searchResults !== null
+                {searching
                   ? "That idea is still out there."
-                  : "Good ideas start somewhere."}
+                  : filtered
+                    ? "Nothing here yet."
+                    : "Good ideas start somewhere."}
               </h3>
               <p>
-                {searchResults !== null
+                {searching
                   ? "Try a different phrase or explore your library."
-                  : "Save your first link. An article, a video, anything that sparks a little curiosity."}
+                  : filtered
+                    ? "No saved links match this view. Try another one, or a longer period."
+                    : "Save your first link. An article, a video, anything that sparks a little curiosity."}
               </p>
               <button
                 className="action-primary"
-                onClick={() =>
-                  searchResults !== null ? resetSearch() : openNewContent()
-                }
+                onClick={() => {
+                  if (!searching && !filtered) return openNewContent();
+                  if (!searching) setPeriod(0);
+                  showLibrary("all");
+                }}
               >
-                {searchResults !== null ? (
+                {searching || filtered ? (
                   <ArrowLeft size={16} />
                 ) : (
                   <Plus size={16} />
                 )}
-                {searchResults !== null
+                {searching || filtered
                   ? "Back to your library"
                   : "Save your first idea"}
               </button>
             </div>
           ) : (
-            <div
-              className={`content-grid ${layout === "list" ? "content-list" : ""}`}
-            >
-              {displayed.map((item) => (
-                <Card
-                  key={item.id}
-                  id={item.id}
-                  title={item.title}
-                  link={item.link}
-                  type={item.type}
-                  description={item.description}
-                  thumbnail={item.thumbnail}
-                  onDelete={handleDelete}
-                  onEdit={() => {
-                    setEditingContent(item);
-                    setModelOpen(true);
-                  }}
-                />
-              ))}
-            </div>
+            <>
+              <div
+                className={`content-grid ${layout === "list" ? "content-list" : ""}`}
+              >
+                {displayed.map((item) => (
+                  <Card
+                    key={item.id}
+                    {...item}
+                    onDelete={handleDelete}
+                    onEdit={() => setEditor({ existing: item })}
+                    onRetry={async (id) =>
+                      updateEverywhere((await retryContent(id)).content)
+                    }
+                    onTag={(tag) => showLibrary("all", tag)}
+                  />
+                ))}
+              </div>
+              {!searching && (hasMore || error) && (
+                <div className="load-more">
+                  {error && (
+                    <p className="form-error" role="alert">
+                      The next items couldn’t load. {error}
+                    </p>
+                  )}
+                  <button
+                    className="app-secondary"
+                    onClick={loadMore}
+                    disabled={loadingMore}
+                  >
+                    {loadingMore ? (
+                      <LoaderCircle size={15} className="animate-spin" />
+                    ) : (
+                      <ChevronDown size={15} />
+                    )}
+                    {loadingMore ? "Loading…" : "Show more"}
+                  </button>
+                  <span role="status">
+                    Showing {content.length} of {total}
+                  </span>
+                </div>
+              )}
+            </>
           )}
           <footer className="dashboard-footer">
             <Sparkles size={13} />
             <span>A calmer home for a curious mind.</span>
             <span>
-              {displayed.length} saved{" "}
-              {displayed.length === 1 ? "idea" : "ideas"}
+              {count} {searching ? "matching" : "saved"}{" "}
+              {count === 1 ? "idea" : "ideas"}
             </span>
           </footer>
         </div>
       </main>
-      <CreateContentModel
-        key={`${modelOpen}-${editingContent?.id || "new"}`}
-        existing={editingContent}
-        open={modelOpen}
-        onClose={() => setModelOpen(false)}
-        onSuccess={(_content, message) => {
-          setNotice(message);
-          resetSearch();
-          void fetchContent();
-        }}
-      />
+      {editor && (
+        <CreateContentModel
+          key={editor.existing?.id || "new"}
+          existing={editor.existing}
+          onClose={() => setEditor(null)}
+          onSuccess={(result) => {
+            setNotice({ text: noticeFor(result, Boolean(editor.existing)) });
+            refreshTags();
+            if (editor.existing) return updateEverywhere(result.content);
+            showLibrary("all");
+            void reload();
+          }}
+        />
+      )}
+      {confirmShare && (
+        <ShareDialog
+          onClose={() => setConfirmShare(false)}
+          onConfirm={startSharing}
+        />
+      )}
     </div>
   );
 }
