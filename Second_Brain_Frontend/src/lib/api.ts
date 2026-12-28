@@ -87,6 +87,13 @@ export const getCurrentUser = (): string | null => {
   return localStorage.getItem("username");
 };
 
+export const changePassword = async (
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> => {
+  await api.put("/password", { currentPassword, newPassword });
+};
+
 // ============= CONTENT =============
 
 export const createContent = async (

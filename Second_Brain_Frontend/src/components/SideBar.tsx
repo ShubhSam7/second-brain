@@ -9,7 +9,6 @@ import {
   LogOut,
   Music,
   Puzzle,
-  Sparkles,
   Twitter,
   X,
   Youtube,
@@ -17,6 +16,7 @@ import {
 import type { CategoryType, ContentType, TagCount } from "../lib/types";
 import { getCurrentUser, signout } from "../lib/api";
 import Brand from "./Brand";
+import ProfileDialog from "./ProfileDialog";
 import { useEffect, useState } from "react";
 
 interface SideBarProps {
@@ -63,6 +63,7 @@ export default function SideBar({
   onClose,
 }: SideBarProps) {
   const [allTags, setAllTags] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const shownTags = allTags ? tags : tags.slice(0, TAGS_SHOWN);
   const username = getCurrentUser() || "Your space";
   useEffect(() => {
@@ -155,28 +156,31 @@ export default function SideBar({
         )}
       </nav>
       <div className="app-sidebar-bottom">
-        <div className="app-sidebar-tip">
-          <Sparkles size={18} />
-          <h3>A little less mental clutter.</h3>
-          <p>
-            Save what inspires you.
-            <br />
-            We’ll help you find it again.
-          </p>
-        </div>
         <div className="app-user">
-          <span className="workspace-avatar">
-            {username.charAt(0).toUpperCase()}
-          </span>
-          <div>
-            {username}
-            <small>Make yourself at home</small>
-          </div>
+          <button
+            className="app-profile"
+            aria-haspopup="dialog"
+            onClick={() => setProfileOpen(true)}
+          >
+            <span className="workspace-avatar">
+              {username.charAt(0).toUpperCase()}
+            </span>
+            <span className="app-profile-name">
+              {username}
+              <small>Profile and password</small>
+            </span>
+          </button>
           <button onClick={signout} aria-label="Log out" title="Log out">
             <LogOut size={16} />
           </button>
         </div>
       </div>
+      {profileOpen && (
+        <ProfileDialog
+          username={username}
+          onClose={() => setProfileOpen(false)}
+        />
+      )}
     </aside>
   );
 }

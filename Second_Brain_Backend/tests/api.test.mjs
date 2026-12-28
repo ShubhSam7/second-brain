@@ -264,6 +264,34 @@ test("one user cannot read, change or retry another user's bookmark", async () =
   );
 });
 
+test("a signed-in user can change their password", async () => {
+  const change = (currentPassword, newPassword, options) =>
+    call("/password", {
+      method: "PUT",
+      body: { currentPassword, newPassword },
+      ...options,
+    });
+  const signin = async (password) =>
+    (
+      await app.request("/signin", {
+        body: { username: PREVIEW_USER.username, password },
+      })
+    ).status;
+  const old = PREVIEW_USER.password;
+  assert.equal((await change(old, "fresh-password", { token: "" })).status, 401);
+  const wrong = await change("not-the-password", "fresh-password");
+  assert.equal(wrong.status, 400);
+  assert.match(wrong.body.message, /current password/);
+  assert.equal((await change(old, "short")).status, 400);
+  assert.equal((await change(old, old)).status, 400);
+  assert.equal(await signin(old), 200);
+  assert.equal((await change(old, "fresh-password")).status, 200);
+  assert.equal(await signin(old), 401);
+  assert.equal(await signin("fresh-password"), 200);
+  // Put it back for the tests that follow.
+  assert.equal((await change("fresh-password", old)).status, 200);
+});
+
 test("sign-in and save attempts are limited, and duplicates do not count", async () => {
   const guess = { username: "other-user", password: "wrong-password" };
   for (let attempt = 0; attempt < 10; attempt++)

@@ -1987,15 +1987,14 @@ button:disabled {
   color: #a58e6e;
   flex-shrink: 0;
 }
-.app-workspace > div,
-.app-user > div {
+.app-workspace > div {
   font-size: 11px;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .app-workspace small,
-.app-user small {
+.app-profile small {
   display: block;
   color: #7b8f64;
   font-size: 8px;
@@ -2046,27 +2045,6 @@ button:disabled {
   margin-top: auto;
   padding-top: 5px;
 }
-.app-sidebar-tip {
-  border: 1px solid #e0e6d2;
-  border-radius: 6px;
-  padding: 15px;
-  background: #eaf0de;
-  margin: 5px 0 22px;
-  color: #94a47b;
-}
-.app-sidebar-tip h3 {
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: -0.2px;
-  color: #7c8e64;
-  margin: 10px 0 7px;
-}
-.app-sidebar-tip p {
-  font-size: 10px;
-  line-height: 1.9;
-  color: #9aaa83;
-  margin: 0;
-}
 .app-user {
   display: flex;
   align-items: center;
@@ -2075,8 +2053,24 @@ button:disabled {
   border-top: 1px solid #e0e6d4;
   color: #7a8a67;
 }
-.app-user > div {
+.app-user .app-profile {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  border-radius: 5px;
+}
+.app-user .app-profile:hover {
+  background: #e9eddf;
+}
+.app-profile-name {
+  font-size: 11px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .app-user button {
   padding: 6px;
@@ -2752,6 +2746,17 @@ button:disabled {
 .dialog-panel .field-label {
   color: #6e825a;
   margin-bottom: 8px;
+}
+.password-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: #71845e;
+  font-size: 10px;
 }
 .dialog-hint {
   display: flex;

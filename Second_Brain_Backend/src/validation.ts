@@ -15,6 +15,15 @@ export const signinSchema = z.object({
   password: z.string().min(6).max(100),
 });
 
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Enter your current password").max(100),
+    newPassword: signupSchema.shape.password,
+  })
+  .refine((value) => value.currentPassword !== value.newPassword, {
+    message: "Choose a password you are not already using",
+  });
+
 // Content validation schemas
 const sourceTextField = z
   .string()

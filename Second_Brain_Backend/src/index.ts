@@ -14,6 +14,7 @@ import { shareCode } from "./utils.js";
 import {
   signupSchema,
   signinSchema,
+  changePasswordSchema,
   createContentSchema,
   contentIdSchema,
   shareLinkSchema,
@@ -176,6 +177,42 @@ app.post("/api/v1/signin", async (req, res) => {
       token: token,
       username: user.username,
     });
+  } catch (e) {
+    sendError(res, e, "Something went wrong. Please try again.");
+  }
+});
+
+app.put("/api/v1/password", auth, async (req, res) => {
+  try {
+    const userId = req.userId!;
+    const { currentPassword, newPassword } = changePasswordSchema.parse(
+      req.body,
+    );
+    const attempts = `password:${userId}`;
+    const limits = [{ key: attempts, max: 10, seconds: 900 }];
+    if (!(await withinLimits(res, "password attempts", limits))) return;
+
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      res.status(404).json({ success: false, message: "Account not found" });
+      return;
+    }
+    // Not 401: the web app treats that as an ended session and signs out.
+    if (!(await bcrypt.compare(currentPassword, user.password))) {
+      res.status(400).json({
+        success: false,
+        message: "Your current password is not correct",
+      });
+      return;
+    }
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: { password: await bcrypt.hash(newPassword, 10) },
+    });
+    await clearAttempts(attempts);
+
+    res.json({ success: true, message: "Password changed" });
   } catch (e) {
     sendError(res, e, "Something went wrong. Please try again.");
   }
